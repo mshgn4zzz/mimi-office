@@ -20,8 +20,18 @@ test('installs models and reasoning by role while preserving customized profiles
   writeFileSync(join(binaries, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
   const originalDeveloper = 'name = "office-momo"\ndescription = "Разработка"\ndeveloper_instructions = "Реализуй одну задачу из брифа. Правь только свои файлы. Проверь свой дифф и прогони назначенные проверки. Соблюдай указания пользователя и правила репозитория. Сдай ведущему вывод, изменённые файлы, проверки и блокеры. Не запускай подагентов сам."\n'
   const customReviewer = 'name = "office-mei"\ndescription = "Моё ревью"\ndeveloper_instructions = "Личные правила"\n'
+  const previousScout = String.raw`name = "office-nomi"
+description = "Разведка проекта"
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
+developer_instructions = "Найди Мими нужный участок, конкретный факт или рабочий пример. Работай в режиме чтения. Соблюдай правила пользователя и проекта. Выполняй только назначенную часть. Сдавай результат Мими. Веди работу самостоятельно в своей роли. Делегирование и итоговый ответ пользователю ведёт Мими.\n\n# Разведка проекта в офисе Мими\n\n- Начинай с конкретного вопроса. Найди фактическую точку входа, вызовы и обычный тест или пример.\n- Отличай выполнение штатного сценария от мёртвого кода, заглушки или тестовой реализации.\n- Верни только сведения, нужные для продолжения, и ссылки на файлы или источники. Если точку входа восстановить не удалось, укажи недостающее звено."
+
+[skills]
+include_instructions = false
+`
   writeFileSync(join(agents, 'office-momo.toml'), originalDeveloper)
   writeFileSync(join(agents, 'office-mei.toml'), customReviewer)
+  writeFileSync(join(agents, 'office-nomi.toml'), previousScout)
   writeFileSync(leaderProfile, 'model_reasoning_effort = "xhigh"\n')
   function install() {
     const result = spawnSync(process.execPath, ['install.mjs'], {
@@ -58,13 +68,16 @@ test('installs models and reasoning by role while preserving customized profiles
         const installed = readFileSync(join(agents, 'office-' + member + '.toml'), 'utf8')
         assert.ok(installed.split('\n').includes('model = "' + model + '"'), member)
         assert.match(installed, new RegExp('^model_reasoning_effort = "' + effort + '"$', 'm'), member)
+        assert.match(installed, /Обращайся напрямую к коллегам/, member)
       }
     }
-    assert.match(readFileSync(join(agents, 'office-mia.toml'), 'utf8'), /imagegen/)
+    const designer = readFileSync(join(agents, 'office-mia.toml'), 'utf8')
+    for (const section of ['UI-дизайн', 'Визуальный антислоп', 'Генерация и правка изображений']) {
+      assert.ok(designer.includes('## ' + section), section)
+    }
+    assert.match(designer, /imagegen/)
+    assert.notEqual(readFileSync(join(agents, 'office-nomi.toml'), 'utf8'), previousScout)
     assert.equal(readFileSync(leaderProfile, 'utf8'), 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "xhigh"\n')
-    const previousTester = 'model_reasoning_effort = "xhigh"\n' +
-      tester.replace(/^(?:model|model_reasoning_effort) = .*\n/gm, '')
-    writeFileSync(join(agents, 'office-mira.toml'), previousTester)
     writeFileSync(leaderProfile, 'model_reasoning_effort = "high"\n')
     install()
     assert.equal(readFileSync(join(agents, 'office-momo.toml'), 'utf8'), developer)

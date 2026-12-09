@@ -17,7 +17,7 @@ const config = realpathSync(join(codexHome, 'config.toml'))
 const bundled = join(dirname(fileURLToPath(import.meta.url)), 'mimi-office')
 const hookFile = 'hooks/hooks.json'
 const pluginId = 'mimi-office@mimi-local'
-const commandFiles = [hookFile, '.codex-plugin/plugin.json', 'server/hook.mjs', 'server/office.mjs', 'server/staff.mjs', 'server/mcp.mjs', 'server/visuals.mjs', 'server/rollout.mjs']
+const commandFiles = [hookFile, '.codex-plugin/plugin.json', 'server/hook.mjs', 'server/office.mjs', 'server/staff.mjs', 'server/mcp.mjs', 'server/visuals.mjs', 'server/rollout.mjs', 'server/workspace.mjs']
 const declaration = JSON.parse(readFileSync(join(bundled, hookFile), 'utf8')).hooks
 const expected = new Map(Object.entries(declaration).map(([event, [group]]) => [event[0].toLowerCase() + event.slice(1), group]))
 const [command, args] = codexCommand(['app-server'])

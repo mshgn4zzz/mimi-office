@@ -8,6 +8,7 @@
       "env_vars": [
         "CODEX_HOME",
         "MIMI_OFFICE_STATE",
+        "MIMI_OFFICE_WORKSPACE",
         "XDG_STATE_HOME"
       ],
       "cwd": "."

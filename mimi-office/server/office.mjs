@@ -35,6 +35,10 @@ function append(session, ...values) {
   appendFileSync(pathOf(session), values.map(value => JSON.stringify({ ...value, at }) + '\n').join(''), { mode: 0o600 })
 }
 
+export function ensureOfficeSession(session) {
+  if (!existsSync(pathOf(session))) append(session, { kind: 'touch' })
+}
+
 function recentSessions() {
   try {
     return readdirSync(root(), { withFileTypes: true })

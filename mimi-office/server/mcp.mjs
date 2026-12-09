@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { HANDOFF_PURPOSES, officeSnapshot, POSES, updateOffice } from './office.mjs'
 import { bundledVersion, currentPanel } from './visuals.mjs'
+import { prepareWorkspace } from './workspace.mjs'
 
 const uri = 'ui://mimi-office/panel-live-v1.html'
 const legacyUri = /^ui:\/\/mimi-office\/panel-v[1-7]\.html$/
@@ -19,6 +20,9 @@ const tools = [
   { name: 'office_visual', title: 'Визуал офиса Мими', description: 'Получает установленную версию панели для её обновления.',
     inputSchema: { type: 'object', additionalProperties: false }, annotations: readOnly,
     _meta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true } },
+  { name: 'office_workspace', title: 'Подготовить рабочую папку чата', description: 'Создаёт папку текущего офисного чата в AIWORK и возвращает пути к SPEC.md и PLAN.md.',
+    annotations: { ...readOnly, readOnlyHint: false },
+    inputSchema: { ...readSchema, required: ['session'] } },
   { name: 'office_update', title: 'Обновить статус офиса Мими', description: 'Отмечает фазу, блокер, приёмку или передачу работы в текущей сессии.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: { type: 'object', additionalProperties: false, required: ['session'], properties: {
@@ -55,6 +59,11 @@ function callTool(name, args) {
   try {
     if (name === 'open_office' || name === 'office_snapshot') return format(snapshotForPanel(args.session))
     if (name === 'office_visual') return { structuredContent: currentPanel(), content: [] }
+    if (name === 'office_workspace') {
+      const workspace = prepareWorkspace(args.session)
+      const text = [workspace.directory, workspace.specification, workspace.plan].join('\n')
+      return { structuredContent: workspace, content: [{ type: 'text', text }] }
+    }
     if (name === 'office_update') return format(updateOffice(args))
     throw new Error('Неизвестный инструмент.')
   } catch (error) {

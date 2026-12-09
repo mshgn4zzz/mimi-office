@@ -24,6 +24,7 @@ const localAgents = join(home, 'agents')
 const roles = join(root, 'agents')
 const roleSkills = join(root, 'mimi-office', 'role-skills')
 const factoryHashes = JSON.parse(readFileSync(join(roles, 'original-hashes.json'), 'utf8'))
+const teamWorkflow = readFileSync(join(roleSkills, 'team-workflow.md'), 'utf8').trim()
 
 function installProfile(target, profile, mode = 0o666) {
   const entry = basename(target)
@@ -61,11 +62,17 @@ function installProfile(target, profile, mode = 0o666) {
 mkdirSync(localAgents, { recursive: true })
 for (const entry of readdirSync(roles).filter(name => name.endsWith('.toml'))) {
   const template = readFileSync(join(roles, entry), 'utf8')
-  const skill = readFileSync(join(roleSkills, entry.slice(0, -5), 'SKILL.md'), 'utf8')
+  const skillDir = join(roleSkills, entry.slice(0, -5))
+  const skill = readFileSync(join(skillDir, 'SKILL.md'), 'utf8')
   const body = skill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
   const marker = '{{OFFICE_ROLE_SKILL}}'
   if (!template.includes(marker) || !body) throw new Error('В профиле отсутствует инструкция: ' + entry)
-  const profile = template.replace(marker, () => JSON.stringify(body).slice(1, -1))
+  const guides = readdirSync(skillDir, { withFileTypes: true })
+    .filter(file => file.isFile() && file.name !== 'SKILL.md' && file.name.endsWith('.md'))
+    .map(file => file.name).sort()
+    .map(name => readFileSync(join(skillDir, name), 'utf8').trim())
+  const instructions = [body, ...guides, teamWorkflow].join('\n\n')
+  const profile = template.replace(marker, () => JSON.stringify(instructions).slice(1, -1))
   installProfile(join(localAgents, entry), profile)
 }
 const leader = 'mimi-office.config.toml'

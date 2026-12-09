@@ -70,11 +70,11 @@ test('shows collaboration follow-ups and the current worker turn without crossin
   }
   const item = (offset, payload) => ({ type: 'response_item', timestamp: stamp(at + offset), payload })
   const event = (offset, type) => ({ type: 'event_msg', timestamp: stamp(at + offset), payload: { type } })
-  const tool = (id, name, args) => item(100, {
+  const tool = (id, name, args, offset = 100) => item(offset, {
     type: 'function_call', namespace: 'collaboration', name, call_id: id,
     arguments: JSON.stringify({ ...args, message: 'do-not-copy-worker-message' }),
   })
-  const result = (id, output = '') => item(110, { type: 'function_call_output', call_id: id, output })
+  const result = (id, output = '', offset = 110) => item(offset, { type: 'function_call_output', call_id: id, output })
   try {
     writeRollout(parent, [
       tool('call-spawn', 'spawn_agent', { task_name: 'worker-code' }), result('call-spawn', '{"task_name":"/root/worker-code"}'),
@@ -83,7 +83,11 @@ test('shows collaboration follow-ups and the current worker turn without crossin
       tool('call-outside', 'send_message', { target: 'outside' }), result('call-outside'),
       tool('call-failed', 'send_message', { target: 'worker-code' }), result('call-failed', 'Target no longer exists'),
     ])
-    writeRollout(scout, [event(120, 'task_started'), item(130, { type: 'function_call', name: 'exec_command' })],
+    writeRollout(scout, [
+      event(120, 'task_started'),
+      tool('call-peer', 'send_message', { target: '/root/worker-code' }, 125), result('call-peer', '', 126),
+      item(130, { type: 'function_call', name: 'exec_command' }),
+    ],
       { parent_thread_id: parent, agent_path: '/root/worker-scout', agent_role: 'office-nomi' })
     writeRollout(developer, [event(12, 'task_started'), event(20, 'task_complete')],
       { parent_thread_id: parent, agent_path: '/root/worker-code', agent_role: 'office-momo' })
@@ -93,7 +97,7 @@ test('shows collaboration follow-ups and the current worker turn without crossin
     assert.equal(snapshot.desks.find(d => d.agentId === scout)?.pose, 'work')
     assert.equal(snapshot.desks.find(d => d.agentId === developer)?.pose, 'waiting')
     assert.deepEqual(snapshot.contacts.map(({ kind, from, to }) => [kind, from, to]), [
-      ['assign', 'lead', developer], ['message', 'lead', scout], ['message', 'lead', developer],
+      ['assign', 'lead', developer], ['message', 'lead', scout], ['message', 'lead', developer], ['message', scout, developer],
     ])
     assert.ok(!snapshot.desks.some(d => d.agentId === unrelated))
     assert.doesNotMatch(JSON.stringify(snapshot), /do-not-copy-worker-message|Target no longer exists/)
