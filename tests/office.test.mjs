@@ -64,8 +64,10 @@ test('shows follow-ups, nested assignments and peer messages without crossing ch
   const stamp = time => new Date(time).toISOString()
   const day = join(codexHome, 'sessions', '2026', '03', '19')
   mkdirSync(day, { recursive: true })
-  const writeRollout = (id, entries, spawn) => {
-    const meta = { type: 'session_meta', timestamp: stamp(at), payload: { id, source: spawn ? { subagent: { thread_spawn: spawn } } : 'cli' } }
+  const writeRollout = (id, entries, spawn, ownHistoryStart) => {
+    const meta = { type: 'session_meta', timestamp: stamp(at), payload: {
+      id, source: spawn ? { subagent: { thread_spawn: spawn } } : 'cli', subagent_history_start_ordinal: ownHistoryStart,
+    } }
     writeFileSync(join(day, 'rollout-2026-03-19T10-00-00-' + id + '.jsonl'), [meta, ...entries].map(row => JSON.stringify(row)).join('\n') + '\n')
   }
   const item = (offset, payload) => ({ type: 'response_item', timestamp: stamp(at + offset), payload })
@@ -93,8 +95,11 @@ test('shows follow-ups, nested assignments and peer messages without crossing ch
       { parent_thread_id: parent, agent_path: '/root/team-lead', agent_role: 'office-nika' })
     writeRollout(developer, [event(12, 'task_started'), event(20, 'task_complete')],
       { parent_thread_id: parent, agent_path: '/root/worker-code', agent_role: 'office-momo' })
-    writeRollout(nestedWorker, [event(129, 'task_started')],
-      { parent_thread_id: teamLead, agent_path: '/root/team-lead/implementation', agent_role: 'office-momo' })
+    writeRollout(nestedWorker, [
+      tool('call-peer', 'send_message', { target: '/root/worker-code' }, 125), result('call-peer', '', 126),
+      event(129, 'task_started'),
+      tool('call-nested-worker', 'send_message', { target: '/root/team-lead' }, 131), result('call-nested-worker', '', 132),
+    ], { parent_thread_id: teamLead, agent_path: '/root/team-lead/implementation', agent_role: 'office-momo' }, 3)
     writeRollout(unrelated, [event(120, 'task_started')],
       { parent_thread_id: thread(6), agent_path: '/root/outside', agent_role: 'office-momo' })
     const snapshot = officeSnapshot(parent)
@@ -103,7 +108,7 @@ test('shows follow-ups, nested assignments and peer messages without crossing ch
     assert.equal(snapshot.desks.find(d => d.agentId === nestedWorker)?.role, 'momo')
     assert.deepEqual(snapshot.contacts.map(({ kind, from, to }) => [kind, from, to]), [
       ['assign', 'lead', developer], ['message', 'lead', teamLead], ['message', 'lead', developer],
-      ['message', teamLead, developer], ['assign', teamLead, nestedWorker],
+      ['message', teamLead, developer], ['assign', teamLead, nestedWorker], ['message', nestedWorker, teamLead],
     ])
     assert.ok(!snapshot.desks.some(d => d.agentId === unrelated))
     assert.doesNotMatch(JSON.stringify(snapshot), /do-not-copy-worker-message|Target no longer exists/)

@@ -46,12 +46,12 @@ function filesIn(paths) {
   return files
 }
 
-function readSegment(file, limit, tail = false) {
+function readSegment(file, limit, tail = false, startOffset = 0) {
   const fd = openSync(file, 'r')
   try {
     const { size } = fstatSync(fd)
-    const length = Math.min(size, limit)
-    const position = tail ? size - length : 0
+    const position = tail ? Math.max(startOffset, size - limit) : 0
+    const length = Math.max(0, Math.min(size - position, limit))
     const buffer = Buffer.alloc(length)
     const read = readSync(fd, buffer, 0, length, position)
     if (!tail) {
@@ -59,10 +59,26 @@ function readSegment(file, limit, tail = false) {
       return end >= 0 && end < read ? [buffer.subarray(0, end).toString('utf8')] : []
     }
     const lines = buffer.subarray(0, read).toString('utf8').split('\n')
-    if (position) lines.shift()
+    if (position > startOffset) lines.shift()
     // Codex can be in the middle of appending the last item.
     lines.pop()
     return lines
+  } finally { closeSync(fd) }
+}
+
+function offsetAtOrdinal(file, ordinal) {
+  if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return 0
+  const fd = openSync(file, 'r')
+  try {
+    const buffer = Buffer.alloc(64 * 1024)
+    let position = 0
+    let remaining = ordinal
+    for (let count; (count = readSync(fd, buffer, 0, buffer.length, position)) > 0; position += count) {
+      const block = buffer.subarray(0, count)
+      for (let end = block.indexOf(10); end !== -1; end = block.indexOf(10, end + 1)) {
+        if (--remaining === 0) return position + end + 1
+      }
+    }
   } finally { closeSync(fd) }
 }
 
@@ -79,14 +95,17 @@ function metadata(file, id) {
     const row = parse(line)
     if (row?.type !== 'session_meta' || row.payload?.id !== id) return
     const spawn = row.payload.source?.subagent?.thread_spawn
+    // Forked transcripts can include copies of the parent's calls with fresh timestamps.
+    const startOffset = offsetAtOrdinal(file, row.payload.subagent_history_start_ordinal)
+    if (startOffset === undefined) return
     return remember(metadataCache, file, {
-      id, file, parent: spawn?.parent_thread_id, role: spawn?.agent_role,
+      id, file, startOffset, parent: spawn?.parent_thread_id, role: spawn?.agent_role,
       path: typeof spawn?.agent_path === 'string' && agentPath.test(spawn.agent_path) ? spawn.agent_path : undefined,
     })
   } catch { return undefined }
 }
 
-function readActivity(file) {
+function readActivity({ file, startOffset }) {
   try {
     const { ino, mtimeNs, size } = statSync(file, { bigint: true })
     const version = ino + ':' + mtimeNs + ':' + size
@@ -97,7 +116,7 @@ function readActivity(file) {
     let pose
     let at = 0
     let taskAt = 0
-    for (const line of readSegment(file, 2 * 1024 * 1024, true)) {
+    for (const line of readSegment(file, 2 * 1024 * 1024, true, startOffset)) {
       const row = parse(line)
       const entry = row?.payload
       const time = Date.parse(row?.timestamp)
@@ -150,7 +169,7 @@ export function collaborationActivity(session, knownAgents) {
   const parentFile = files.get(session)
   if (!parentFile) return
   const parent = metadata(parentFile, session)
-  const ownActivity = parent && readActivity(parentFile)
+  const ownActivity = parent && readActivity(parent)
   if (!ownActivity) return
   const spawnDates = ownActivity.contacts.filter(c => c.kind === 'assign').map(c => c.at)
   for (const [id, file] of filesIn(directories(root, spawnDates))) files.set(id, file)
@@ -179,7 +198,7 @@ export function collaborationActivity(session, knownAgents) {
   const desks = []
   const deskId = id => id === session ? 'lead' : id
   for (const member of members.values()) {
-    const activity = member === parent ? ownActivity : readActivity(member.file)
+    const activity = member === parent ? ownActivity : readActivity(member)
     if (!activity) continue
     if (activity.pose) desks.push({
       id: deskId(member.id), role: member === parent ? 'lead' : member.role,
@@ -187,7 +206,8 @@ export function collaborationActivity(session, knownAgents) {
     })
     for (const { id, kind, target, at } of activity.contacts) {
       const to = targetId(target, member, paths, members)
-      if (to && to !== member.id) contacts.push({ id, kind, from: deskId(member.id), to: deskId(to), at })
+      if (!to || to === member.id || (kind === 'assign' && members.get(to)?.parent !== member.id)) continue
+      contacts.push({ id, kind, from: deskId(member.id), to: deskId(to), at })
     }
   }
   return { contacts, desks }
