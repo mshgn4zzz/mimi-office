@@ -20,9 +20,11 @@ const tools = [
   { name: 'office_visual', title: 'Визуал офиса Мими', description: 'Получает установленную версию панели для её обновления.',
     inputSchema: { type: 'object', additionalProperties: false }, annotations: readOnly,
     _meta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true } },
-  { name: 'office_workspace', title: 'Подготовить рабочую папку чата', description: 'Создаёт недостающие AGENTS.md, SPEC.md, PLAN.md и PROGRESS.md в папке текущего офисного чата в AIWORK и возвращает пути.',
+  { name: 'office_workspace', title: 'Подготовить рабочую папку чата', description: 'Подбирает читаемое имя папки в AIWORK при первом запуске и возвращает пути к документам. Повторный запуск сохраняет папку и правки.',
     annotations: { ...readOnly, readOnlyHint: false },
-    inputSchema: { ...readSchema, required: ['session'] } },
+    inputSchema: { ...readSchema, required: ['session'], properties: { ...readSchema.properties,
+      title: { type: 'string', maxLength: 160, description: 'Короткое человеческое название задачи при первом запуске.' },
+    } } },
   { name: 'office_update', title: 'Обновить статус офиса Мими', description: 'Отмечает фазу, блокер, приёмку или передачу работы в текущей сессии.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: { type: 'object', additionalProperties: false, required: ['session'], properties: {
@@ -60,7 +62,7 @@ function callTool(name, args) {
     if (name === 'open_office' || name === 'office_snapshot') return format(snapshotForPanel(args.session))
     if (name === 'office_visual') return { structuredContent: currentPanel(), content: [] }
     if (name === 'office_workspace') {
-      const workspace = prepareWorkspace(args.session)
+      const workspace = prepareWorkspace(args.session, args.title)
       const text = [workspace.directory, workspace.instructions, workspace.specification, workspace.plan, workspace.progress].join('\n')
       return { structuredContent: workspace, content: [{ type: 'text', text }] }
     }

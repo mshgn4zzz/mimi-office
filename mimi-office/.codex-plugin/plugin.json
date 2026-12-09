@@ -1,6 +1,6 @@
 {
   "name": "mimi-office",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "description": "Офис Мими для Codex: анимированная команда, статусы агентов и проверка задач.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

@@ -94,6 +94,10 @@ function sessionsWithTitles(sessions, selected) {
   return entries.map(session => ({ ...session, title: titles.get(session.id) || '' }))
 }
 
+export function officeChatTitle(session) {
+  return sessionsWithTitles([], session)[0]?.title || ''
+}
+
 function roleOf(agentType) {
   const name = clean(agentType, 100).toLowerCase().split(':').at(-1)?.replace(/^office-/, '')
   return STAFF.find(([id, , , alias]) => name === id || name === alias)?.[0] ?? 'momo'
