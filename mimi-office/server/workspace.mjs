@@ -30,12 +30,16 @@ export function prepareWorkspace(session) {
   const directory = join(root, session)
   const specification = join(directory, 'SPEC.md')
   const plan = join(directory, 'PLAN.md')
+  const progress = join(directory, 'PROGRESS.md')
+  const instructions = join(directory, 'AGENTS.md')
   ensureDirectory(root)
   ensureDirectory(directory)
   seed(specification, 'SPEC.md')
   seed(plan, 'PLAN.md')
+  seed(progress, 'PROGRESS.md')
+  seed(instructions, 'AGENTS.md')
   ensureOfficeSession(session)
-  return { session, directory, specification, plan }
+  return { session, directory, specification, plan, progress, instructions }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

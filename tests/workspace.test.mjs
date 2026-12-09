@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('prepares separate workspaces on request and keeps the existing specification and plan', () => {
+test('prepares separate workspaces, backfills missing workflow files and keeps edits', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'mimi-workspace-'))
   const workspace = join(scratch, 'AIWORK')
   const server = fileURLToPath(new URL('../mimi-office/server/mcp.mjs', import.meta.url))
@@ -22,24 +22,44 @@ test('prepares separate workspaces on request and keeps the existing specificati
   try {
     assert.equal(call('open_office', { session: 'chat-one' }).isError, undefined)
     assert.ok(!existsSync(workspace))
+    const existing = join(workspace, 'previous-chat')
+    const previousSpec = join(existing, 'SPEC.md')
+    const previousPlan = join(existing, 'PLAN.md')
+    mkdirSync(existing, { recursive: true })
+    writeFileSync(previousSpec, 'ТЗ до обновления\n')
+    writeFileSync(previousPlan, 'План до обновления\n')
+    const upgraded = call('office_workspace', { session: 'previous-chat' })
+    assert.equal(upgraded.isError, undefined)
+    assert.equal(readFileSync(previousSpec, 'utf8'), 'ТЗ до обновления\n')
+    assert.equal(readFileSync(previousPlan, 'utf8'), 'План до обновления\n')
+    assert.equal(upgraded.structuredContent.progress, join(existing, 'PROGRESS.md'))
+    assert.equal(upgraded.structuredContent.instructions, join(existing, 'AGENTS.md'))
+
     const first = call('office_workspace', { session: 'chat-one' })
     assert.equal(first.isError, undefined)
     const directory = join(workspace, 'chat-one')
     const specification = join(directory, 'SPEC.md')
     const plan = join(directory, 'PLAN.md')
-    assert.deepEqual(first.structuredContent, { session: 'chat-one', directory, specification, plan })
-    assert.deepEqual(readdirSync(directory).sort(), ['PLAN.md', 'SPEC.md'])
+    const progress = join(directory, 'PROGRESS.md')
+    const instructions = join(directory, 'AGENTS.md')
+    assert.deepEqual(first.structuredContent, { session: 'chat-one', directory, specification, plan, progress, instructions })
+    assert.deepEqual(readdirSync(directory).sort(), ['AGENTS.md', 'PLAN.md', 'PROGRESS.md', 'SPEC.md'])
     assert.match(readFileSync(specification, 'utf8'), /Критерии приёмки/)
     assert.match(readFileSync(plan, 'utf8'), /Навыки и правила/)
 
     writeFileSync(specification, 'Утверждённое ТЗ\n')
     writeFileSync(plan, 'Согласованный план\n')
+    writeFileSync(progress, 'Решение принято\n')
+    writeFileSync(instructions, 'Локальные правила\n')
     assert.deepEqual(call('office_workspace', { session: 'chat-one' }).structuredContent, first.structuredContent)
     assert.equal(readFileSync(specification, 'utf8'), 'Утверждённое ТЗ\n')
     assert.equal(readFileSync(plan, 'utf8'), 'Согласованный план\n')
+    assert.equal(readFileSync(progress, 'utf8'), 'Решение принято\n')
+    assert.equal(readFileSync(instructions, 'utf8'), 'Локальные правила\n')
     const second = call('office_workspace', { session: 'chat-two' }).structuredContent
     assert.notEqual(second.directory, directory)
     assert.equal(second.specification, join(workspace, 'chat-two', 'SPEC.md'))
+    assert.equal(second.progress, join(workspace, 'chat-two', 'PROGRESS.md'))
     assert.match(readFileSync(second.specification, 'utf8'), /Критерии приёмки/)
     assert.equal(call('office_update', { session: 'chat-one', review: 'start', pose: 'work' }).structuredContent.review, 'required')
 
