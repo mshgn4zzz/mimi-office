@@ -9,11 +9,12 @@ import { bundledPanel } from '../mimi-office/server/visuals.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
-test('publishes the shared visual and upgrades original profiles while preserving custom profiles', () => {
+test('installs reasoning by tier and upgrades factory profiles while preserving custom profiles', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'mimi-install-'))
   const codexHome = join(scratch, 'codex-home')
   const agents = join(codexHome, 'agents')
   const binaries = join(scratch, 'bin')
+  const leaderProfile = join(codexHome, 'mimi-office.config.toml')
   mkdirSync(agents, { recursive: true })
   mkdirSync(binaries)
   writeFileSync(join(binaries, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
@@ -44,8 +45,23 @@ test('publishes the shared visual and upgrades original profiles while preservin
     assert.match(tester, /Проверка задачи в офисе Мими/)
     assert.match(developer, /include_instructions = false/)
     assert.equal(readFileSync(join(agents, 'office-mei.toml'), 'utf8'), customReviewer)
+    for (const [effort, members] of [
+      ['xhigh', ['nika', 'mira', 'nemi']],
+      ['high', ['mina', 'momo', 'mia']],
+      ['medium', ['mika', 'nana', 'misa', 'mila', 'nomi']],
+    ]) {
+      for (const member of members) {
+        const installed = readFileSync(join(agents, 'office-' + member + '.toml'), 'utf8')
+        assert.match(installed, new RegExp('^model_reasoning_effort = "' + effort + '"$', 'm'), member)
+      }
+    }
+    assert.equal(readFileSync(leaderProfile, 'utf8'), 'model_reasoning_effort = "xhigh"\n')
+    writeFileSync(join(agents, 'office-mira.toml'), tester.replace(/^model_reasoning_effort = "xhigh"\n/m, ''))
+    writeFileSync(leaderProfile, 'model_reasoning_effort = "high"\n')
     install()
     assert.equal(readFileSync(join(agents, 'office-momo.toml'), 'utf8'), developer)
+    assert.equal(readFileSync(join(agents, 'office-mira.toml'), 'utf8'), tester)
+    assert.equal(readFileSync(leaderProfile, 'utf8'), 'model_reasoning_effort = "high"\n')
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

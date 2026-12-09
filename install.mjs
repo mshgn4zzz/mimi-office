@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { codexCommand } from './codex-command.mjs'
+import { STAFF_TIERS } from './mimi-office/server/staff.mjs'
 import { publishPanel } from './mimi-office/server/visuals.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
@@ -24,14 +25,20 @@ const localAgents = join(home, 'agents')
 const roles = join(root, 'agents')
 const roleSkills = join(root, 'mimi-office', 'role-skills')
 const legacyHashes = JSON.parse(readFileSync(join(roles, 'original-hashes.json'), 'utf8'))
+const effortByRole = new Map(STAFF_TIERS.flatMap(({ reasoningEffort, members }) =>
+  members.map(([role]) => [role, reasoningEffort])))
+const effortSetting = effort => 'model_reasoning_effort = ' + JSON.stringify(effort) + '\n'
 mkdirSync(localAgents, { recursive: true })
 for (const entry of readdirSync(roles).filter(name => name.endsWith('.toml'))) {
+  const effort = effortByRole.get(entry.slice('office-'.length, -'.toml'.length))
+  if (!effort) throw new Error('В расписании офиса нет роли ' + entry)
   const template = readFileSync(join(roles, entry), 'utf8')
   const skill = readFileSync(join(roleSkills, entry.slice(0, -5), 'SKILL.md'), 'utf8')
   const body = skill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
   const marker = '{{OFFICE_ROLE_SKILL}}'
   if (!template.includes(marker) || !body) throw new Error('В профиле отсутствует инструкция: ' + entry)
-  const profile = template.replace(marker, () => JSON.stringify(body).slice(1, -1))
+  const previousProfile = template.replace(marker, () => JSON.stringify(body).slice(1, -1))
+  const profile = effortSetting(effort) + previousProfile
   const target = join(localAgents, entry)
   if (!existsSync(target)) {
     try {
@@ -48,7 +55,7 @@ for (const entry of readdirSync(roles).filter(name => name.endsWith('.toml'))) {
   const current = readFileSync(target)
   if (current.equals(Buffer.from(profile))) continue
   const hash = createHash('sha256').update(current).digest('hex')
-  if (hash !== legacyHashes[entry]) {
+  if (!current.equals(Buffer.from(previousProfile)) && hash !== legacyHashes[entry]) {
     console.log('Существующая роль сохранена: ' + entry)
     continue
   }
@@ -61,5 +68,10 @@ for (const entry of readdirSync(roles).filter(name => name.endsWith('.toml'))) {
     if (error.code !== 'ENOENT') throw error
     console.log('Роль изменилась во время установки: ' + entry)
   } finally { rmSync(staged, { force: true }) }
+}
+try {
+  writeFileSync(join(home, 'mimi-office.config.toml'), effortSetting(effortByRole.get('mimi')), { flag: 'wx', mode: 0o600 })
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error
 }
 publishPanel(home)
