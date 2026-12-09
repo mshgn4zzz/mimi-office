@@ -53,14 +53,14 @@ test('keeps sessions isolated and retains two concurrent agents sharing a role',
   assert.ok(!officeSnapshot('chat-two').desks.some(d => d.agentId === 'a-2'))
 })
 
-test('shows collaboration follow-ups and the current worker turn without crossing chat boundaries', () => {
+test('shows follow-ups, nested assignments and peer messages without crossing chat boundaries', () => {
   const codexHome = join(stateDir, 'codex')
   const previous = process.env.CODEX_HOME
   process.env.CODEX_HOME = codexHome
   const at = Date.parse('2026-03-19T10:00:00Z')
   const prefix = at.toString(16).padStart(12, '0')
   const thread = n => prefix.slice(0, 8) + '-' + prefix.slice(8) + '-7000-8000-' + String(n).padStart(12, '0')
-  const [parent, scout, developer, unrelated] = [1, 2, 3, 4].map(thread)
+  const [parent, teamLead, developer, unrelated, nestedWorker] = [1, 2, 3, 4, 5].map(thread)
   const stamp = time => new Date(time).toISOString()
   const day = join(codexHome, 'sessions', '2026', '03', '19')
   mkdirSync(day, { recursive: true })
@@ -78,38 +78,44 @@ test('shows collaboration follow-ups and the current worker turn without crossin
   try {
     writeRollout(parent, [
       tool('call-spawn', 'spawn_agent', { task_name: 'worker-code' }), result('call-spawn', '{"task_name":"/root/worker-code"}'),
-      tool('call-follow', 'followup_task', { target: 'worker-scout' }), result('call-follow'),
+      tool('call-follow', 'followup_task', { target: 'team-lead' }), result('call-follow'),
       tool('call-message', 'send_message', { target: '/root/worker-code' }), result('call-message'),
       tool('call-outside', 'send_message', { target: 'outside' }), result('call-outside'),
       tool('call-failed', 'send_message', { target: 'worker-code' }), result('call-failed', 'Target no longer exists'),
     ])
-    writeRollout(scout, [
+    writeRollout(teamLead, [
       event(120, 'task_started'),
       tool('call-peer', 'send_message', { target: '/root/worker-code' }, 125), result('call-peer', '', 126),
+      tool('call-nested', 'spawn_agent', { task_name: 'implementation' }, 127),
+      result('call-nested', '{"task_name":"/root/team-lead/implementation"}', 128),
       item(130, { type: 'function_call', name: 'exec_command' }),
     ],
-      { parent_thread_id: parent, agent_path: '/root/worker-scout', agent_role: 'office-nomi' })
+      { parent_thread_id: parent, agent_path: '/root/team-lead', agent_role: 'office-nika' })
     writeRollout(developer, [event(12, 'task_started'), event(20, 'task_complete')],
       { parent_thread_id: parent, agent_path: '/root/worker-code', agent_role: 'office-momo' })
+    writeRollout(nestedWorker, [event(129, 'task_started')],
+      { parent_thread_id: teamLead, agent_path: '/root/team-lead/implementation', agent_role: 'office-momo' })
     writeRollout(unrelated, [event(120, 'task_started')],
-      { parent_thread_id: thread(5), agent_path: '/root/outside', agent_role: 'office-momo' })
+      { parent_thread_id: thread(6), agent_path: '/root/outside', agent_role: 'office-momo' })
     const snapshot = officeSnapshot(parent)
-    assert.equal(snapshot.desks.find(d => d.agentId === scout)?.pose, 'work')
+    assert.equal(snapshot.desks.find(d => d.agentId === teamLead)?.pose, 'work')
     assert.equal(snapshot.desks.find(d => d.agentId === developer)?.pose, 'waiting')
+    assert.equal(snapshot.desks.find(d => d.agentId === nestedWorker)?.role, 'momo')
     assert.deepEqual(snapshot.contacts.map(({ kind, from, to }) => [kind, from, to]), [
-      ['assign', 'lead', developer], ['message', 'lead', scout], ['message', 'lead', developer], ['message', scout, developer],
+      ['assign', 'lead', developer], ['message', 'lead', teamLead], ['message', 'lead', developer],
+      ['message', teamLead, developer], ['assign', teamLead, nestedWorker],
     ])
     assert.ok(!snapshot.desks.some(d => d.agentId === unrelated))
     assert.doesNotMatch(JSON.stringify(snapshot), /do-not-copy-worker-message|Target no longer exists/)
-    writeRollout(scout, [event(120, 'task_started'), event(130, 'task_complete')],
-      { parent_thread_id: parent, agent_path: '/root/worker-scout', agent_role: 'office-nomi' })
-    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === scout)?.pose, 'waiting')
-    updateOffice({ session: parent, agentId: scout, pose: 'done' })
-    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === scout)?.role, 'nomi')
+    writeRollout(teamLead, [event(120, 'task_started'), event(130, 'task_complete')],
+      { parent_thread_id: parent, agent_path: '/root/team-lead', agent_role: 'office-nika' })
+    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === teamLead)?.pose, 'waiting')
+    updateOffice({ session: parent, agentId: teamLead, pose: 'done' })
+    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === teamLead)?.role, 'nika')
     const newTurn = Date.now() - at + 100
-    writeRollout(scout, [event(newTurn, 'task_started')],
-      { parent_thread_id: parent, agent_path: '/root/worker-scout', agent_role: 'office-nomi' })
-    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === scout)?.pose, 'thinking')
+    writeRollout(teamLead, [event(newTurn, 'task_started')],
+      { parent_thread_id: parent, agent_path: '/root/team-lead', agent_role: 'office-nika' })
+    assert.equal(officeSnapshot(parent).desks.find(d => d.agentId === teamLead)?.pose, 'thinking')
   } finally {
     if (previous === undefined) delete process.env.CODEX_HOME
     else process.env.CODEX_HOME = previous
