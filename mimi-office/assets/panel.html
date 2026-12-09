@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Офис Мими</title>
+<style data-mimi-panel>
+:root{color-scheme:dark;--wall:#281f1d;--ink:#f6dfc7;--muted:#dbc1a7;--rule:#65493d;--accent:#f4ad76;font:15px/1.45 system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--wall);color:var(--ink)}
+main{max-width:980px;margin:auto;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+h1{font-size:clamp(23px,5vw,36px);line-height:1.15;margin:0}
+label,#phase,#connection,#review-status,#updates{color:var(--muted)}
+select{font:inherit;color:var(--ink);background:#372923;border:1px solid #8a6250;border-radius:4px;padding:6px;max-width:190px}
+select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#phase{margin:13px 0 5px}
+#connection{font-size:13px;min-height:1.25em;margin:0}
+#review-status{font-size:.87rem;margin:5px 0}
+#review-status[data-review=changes],#review-status[data-review=blocked]{color:#ffb5a7}
+#review-status[data-review=passed]{color:#e1e9af}
+progress{display:block;width:100%;height:4px;border:0;accent-color:var(--accent);background:#523b34;margin:0}
+progress::-webkit-progress-bar{background:#523b34}
+progress::-webkit-progress-value{background:var(--accent)}
+#floor{position:relative}
+#seats{display:grid;gap:14px;margin:12px 0}
+.tier+.tier{border-top:1px solid var(--rule);padding-top:10px}
+.tier h2{color:var(--muted);font-size:.9rem;font-weight:600;margin:0 0 7px}
+.tier:first-child h2,article[data-role=mimi] .info strong{color:var(--accent)}
+.tier-desks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 6px}
+.tier:last-child .tier-desks{grid-template-columns:repeat(5,minmax(0,1fr))}
+article{min-width:0;margin:0;position:relative}
+canvas{width:100%;height:auto;display:block;background:#35251d}
+#wires{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#wires path.route{fill:none;stroke-width:2;stroke:currentColor;filter:drop-shadow(0 1px 2px #1a100b)}
+#wires circle{fill:currentColor;stroke:#34221c;stroke-width:1}
+article[data-call] canvas{outline:2px solid var(--call-color,var(--muted));outline-offset:-2px}
+#current-contact{margin:4px 0 0;color:#f6dfa4;min-height:1.45em}
+#current-contact:empty{height:0;min-height:0;margin:0}
+.contact-recipient{font-weight:600}
+.info{padding:5px 8px 0;overflow-wrap:anywhere}
+.info strong{display:block;font-size:1.05rem}
+.role,.pose,.note{display:block;font-size:.81rem}
+.role,.note,.pose{color:var(--muted)}
+.pose[data-pose=work]{color:#ffbf88}
+.pose[data-pose=thinking]{color:#f1dca5}
+.pose[data-pose=blocked]{color:#ffb5a7}
+.pose[data-pose=done]{color:#e1e9af}
+#updates{border-top:1px solid var(--rule);padding-top:10px}
+#updates h2{color:var(--ink);font-size:1rem;margin:0 0 4px}
+#updates ol{padding-left:0;margin:0;list-style-type:none}
+#updates li{margin:3px 0;overflow-wrap:anywhere}
+#updates button{font:inherit;color:#f6dfa4;background:none;border:0;text-align:left;padding:5px 0;cursor:pointer}
+#updates button:hover,#updates button:focus-visible{text-decoration:underline}
+[hidden]{display:none!important}
+@media(max-width:760px){.tier:last-child .tier-desks{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:620px){main{padding:12px}.tier .tier-desks{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:465px){.tier .tier-desks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Офис Мими</h1>
+<label id="selector" hidden>Чат <select id="sessions"></select></label>
+</header>
+<p id="phase" hidden></p>
+<progress id="progress" aria-label="Принятые задачи" hidden></progress>
+<p id="connection" role="status">Подключаюсь к Codex…</p>
+<p id="review-status" role="status" hidden></p>
+<p id="current-contact" aria-live="polite"></p>
+<div id="floor" hidden>
+<section id="seats" aria-label="Команда"></section>
+<svg id="wires" aria-hidden="true">
+<defs id="wire-markers">
+<marker id="arrow-tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L6 3.5 1 6" fill="none" stroke="currentColor" stroke-width="1.5"/></marker>
+</defs>
+<g id="routes"></g>
+</svg>
+</div>
+<section id="updates" aria-label="Лента событий" hidden>
+<h2>События</h2>
+<ol id="messages"></ol>
+</section>
+</main>
+<script data-mimi-panel>
+'use strict'
+;(() => {
+const art = /*__MIMI_ART__*/null
+const callArt = /*__MIMI_CALLS__*/null
+/*__MIMI_WARDROBES__*/
+const staffTiers = /*__MIMI_STAFF__*/null
+const buildVersion = /*__MIMI_VERSION__*/null
+art.scenery.nemi = { png:art.scenery.mina.png, accessory:art.scenery.mei.accessory }
+const poseLabels = {idle:'Готова к работе',work:'Работает',thinking:'Думает',blocked:'Заблокирована',waiting:'Ожидает',done:'Готово'}
+const reviewLabels = {
+  required:'Ожидает проверки Нэми',in_review:'Нэми проверяет готовый результат',changes:'Нэми вернула на исправление',
+  blocked:'Нэми ждёт данных для проверки',passed:'Проверка Нэми пройдена',
+}
+const motionReduced = matchMedia('(prefers-reduced-motion: reduce)')
+const byId = id => document.getElementById(id)
+const select = byId('sessions')
+const cards = new Map()
+const images = new Map()
+const localPanel = parent===window && /^(https?:)$/.test(location.protocol)
+const sessionId = value => typeof value==='string' && /^[a-zA-Z0-9][\w.:-]{0,127}$/.test(value) ? value : ''
+const resumed = window.__mimiOfficePanel
+delete window.__mimiOfficePanel
+let selected = localPanel ? sessionId(new URL(location.href).searchParams.get('session')) : sessionId(resumed?.selected)
+let active = ''
+let pending = false
+let generation = 0
+let pickedByUser = resumed?.pickedByUser ?? false
+let send
+let callApp
+let transport = resumed?.transport
+let origin = resumed?.origin ?? '*'
+let msgId = resumed?.msgId ?? 0
+let pollTimer
+let heightObserver
+let stopped = false
+let retryVisualAt = 0
+const inflight = new Map()
+const contactLabels = { assign:'Поручение', message:'Сообщение', test:'Передача на тесты', review:'Передача на ревью', work:'Передача работы' }
+const roleColors = {
+  mimi:'#ffbb8b', nika:'#dbe875', mira:'#6ce1ca', nemi:'#c9a7ff',
+  mina:'#68d7ef', momo:'#ff887e', mei:'#ee86ca', mia:'#ffacc2',
+  mika:'#a8b7ff', nana:'#6cafff', misa:'#edc686', mila:'#ffe078', nomi:'#e493f4',
+}
+const seatColors = new Map()
+const claimedRoleColors = new Set()
+const arrowTip = byId('arrow-tip')
+const callLength = 6400
+const broadcastWindow = 18000
+const canBroadcast = edge => edge.kind === 'assign' || edge.kind === 'message'
+const callTracks = [
+  {duration:1420,beats:[[0,0],[155,1],[340,2],[520,0],[685,1],[855,3],[1040,1],[1240,0]]},
+  {duration:1610,beats:[[0,3],[110,2],[340,1],[515,0],[700,2],[980,1],[1200,3],[1450,0]]},
+  {duration:1350,beats:[[0,0],[125,2],[350,2],[480,3],[625,0],[760,1],[1080,3],[1220,0]]},
+]
+const contactKinds = Object.freeze(['assign','message','handoff'])
+const callQueue = new Map()
+const contactHistory = new Map()
+let routing = []
+let routeSignature = ''
+let routeDirty = true
+const floorObserver = new ResizeObserver(()=>{routeDirty=true})
+floorObserver.observe(byId('floor'))
+
+const element = (tag, cls) => {
+  const node = document.createElement(tag)
+  if (cls) node.className = cls
+  return node
+}
+const text = (node, value) => { if (node.textContent !== value) node.textContent = value }
+
+const tierByRole = new Map()
+const staff = staffTiers.flatMap(tier => tier.members)
+const tierGrids = staffTiers.map(({title,members}, index) => {
+  const tier = element('section','tier')
+  const heading = element('h2')
+  heading.id = 'tier-' + index
+  heading.textContent = title
+  tier.setAttribute('aria-labelledby',heading.id)
+  const grid = element('div','tier-desks')
+  tier.append(heading,grid)
+  byId('seats').append(tier)
+  for (const [role] of members) tierByRole.set(role, grid)
+  return grid
+})
+
+function assignSeatColors(roster) {
+  const newcomers = roster.filter(desk=>desk.agentId && !seatColors.has(desk.key))
+  // Live IDs are chronological. Sort fresh seats independently of their display order.
+  newcomers.sort((a,b)=>a.key.localeCompare(b.key))
+  for (const {key,role} of newcomers) {
+    let color = roleColors[role]
+    if (claimedRoleColors.has(role)) {
+      const index = seatColors.size-claimedRoleColors.size
+      const hue = (211+index*137.508)%360
+      color = 'hsl('+hue.toFixed(1)+' 87% '+[67,77,64][index%3]+'%)'
+    }
+    seatColors.set(key,color)
+    claimedRoleColors.add(role)
+  }
+}
+
+function motion(key, ordinal, visit, reserved) {
+  let hash = 0
+  for (const c of key) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0
+  const order = [0,1,2].map(n => (ordinal + visit + n) % 3)
+  const count = v => reserved.filter(k => k === v).length
+  order.sort((a,b) => count(a) - count(b))
+  return {variant:order[0],offset:45 + hash % 233 + ordinal % 7 * 67}
+}
+
+function card(desk) {
+  const box = element('article')
+  box.dataset.role = desk.role
+  const canvas = element('canvas')
+  canvas.width = 188
+  canvas.height = 172
+  canvas.setAttribute('aria-hidden', 'true')
+  const info = element('div','info')
+  const name = element('strong')
+  const role = element('span','role')
+  const status = element('span','pose')
+  const note = element('span','note')
+  info.append(name,role,status,note)
+  box.append(canvas,info)
+  const color = seatColors.get(desk.key) || roleColors[desk.role]
+  return {box, canvas, ctx:canvas.getContext('2d',{alpha:false}), name, role, status, note, key:desk.key, color, pose:'', visit:-1, drawn:''}
+}
+
+function clearScene() {
+  cards.clear()
+  seatColors.clear()
+  claimedRoleColors.clear()
+  for (const grid of tierGrids) grid.replaceChildren()
+  callQueue.clear()
+  contactHistory.clear()
+  routeDirty = true
+}
+
+function chooseSession(value) {
+  const next = sessionId(value)
+  if (selected === next) return
+  selected = next
+  active = ''
+  generation++
+  pending = false
+  clearScene()
+  for (const id of ['floor','phase','progress','updates','review-status']) byId(id).hidden = true
+  text(byId('current-contact'), '')
+  text(byId('connection'), next ? 'Загружаю чат…' : 'Выбери чат для офиса.')
+  if (localPanel) {
+    const url = new URL(location.href)
+    if (next) url.searchParams.set('session', next)
+    else url.searchParams.delete('session')
+    history.replaceState(history.state,'',url)
+  }
+  void pull()
+}
+
+function refresh(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.desks)) return
+  const nextSession = snapshot.session || ''
+  if (!snapshot.demo && nextSession !== selected) return
+  if (active !== nextSession) clearScene()
+  active = nextSession
+  const sessions = snapshot.sessions || []
+  const options = JSON.stringify(sessions.map(s=>[s.id,s.title]))
+  if (select.dataset.options !== options) {
+    select.replaceChildren()
+    const placeholder = element('option'); placeholder.value = ''; placeholder.textContent = 'Выбрать чат'
+    select.append(placeholder)
+    for (const entry of sessions) {
+      const o = element('option'); o.value = entry.id
+      o.textContent = entry.title || entry.id.slice(0, 9)
+      select.append(o)
+    }
+    select.dataset.options = options
+  }
+  select.value = selected
+  byId('selector').hidden = Boolean(snapshot.demo) || !sessions.length
+  byId('floor').hidden = !snapshot.demo && !active
+  const phase = byId('phase'), bar = byId('progress')
+  phase.hidden = !snapshot.phase && !snapshot.total
+  text(phase,[snapshot.phase,snapshot.total ? snapshot.done + ' из ' + snapshot.total + ' принято' : ''].filter(Boolean).join(' · '))
+  bar.hidden = !snapshot.total
+  bar.max = snapshot.total || 1
+  bar.value = snapshot.done || 0
+  let connection = ''
+  if (snapshot.demo) connection = 'Демо цикла'
+  else if (!active) connection = sessions.length ? 'Выбери чат для офиса.' : 'Офис ждёт первую сессию Codex.'
+  else if (snapshot.hasEvents === false) connection = 'Пока нет событий выбранного чата.'
+  text(byId('connection'),connection)
+  const review = byId('review-status')
+  const reviewLabel = Object.hasOwn(reviewLabels,snapshot.review) ? reviewLabels[snapshot.review] : ''
+  review.hidden = !reviewLabel
+  review.dataset.review = reviewLabel ? snapshot.review : ''
+  text(review,reviewLabel)
+  const roster = []
+  if (snapshot.demo || active) {
+    const primary = new Map(), extra = []
+    for (const desk of snapshot.desks) {
+      if (!tierByRole.has(desk.role) || !Object.hasOwn(poseLabels,desk.pose)) continue
+      if (primary.has(desk.role)) extra.push(desk)
+      else primary.set(desk.role,desk)
+    }
+    for (const [role,name,title] of staff) {
+      roster.push(primary.get(role) || {role,key:role,name,title,pose:'idle'})
+    }
+    roster.push(...extra)
+  }
+  const wanted = new Set(roster.map(desk=>desk.key))
+  assignSeatColors(roster)
+  for (const [key, c] of cards) if (!wanted.has(key)) { c.box.remove(); cards.delete(key) }
+  const slots = new Map()
+  for (const desk of roster) {
+    const prior = cards.get(desk.key)
+    if (prior?.pose !== desk.pose || desk.pose === 'idle' || desk.pose === 'waiting') continue
+    const list = slots.get(desk.pose) || []
+    list.push(prior.motion.variant); slots.set(desk.pose,list)
+  }
+  const tierPositions = new Map()
+  for (const [ordinal,desk] of roster.entries()) {
+    let c = cards.get(desk.key)
+    if (!c) { c=card(desk); cards.set(desk.key,c) }
+    if (c.pose !== desk.pose || c.started !== desk.updated) {
+      const reserved = slots.get(desk.pose) || []
+      c.motion=motion(desk.key,ordinal,++c.visit,reserved)
+      reserved.push(c.motion.variant); slots.set(desk.pose,reserved)
+      c.since=performance.now() - (desk.updated ? Math.max(0,Date.now()-desk.updated) : 0)
+      c.drawn=''
+      c.started=desk.updated
+    }
+    c.pose=desk.pose; c.id=desk.role
+    text(c.name,desk.name);text(c.role,desk.title);text(c.status,poseLabels[desk.pose]);text(c.note,desk.note || '')
+    c.status.dataset.pose=desk.pose
+    const grid = tierByRole.get(desk.role)
+    const position = tierPositions.get(grid) || 0
+    tierPositions.set(grid,position+1)
+    if (grid.children[position] !== c.box) {
+      grid.insertBefore(c.box,grid.children[position] || null)
+      c.box.dataset.role = desk.role
+      routeDirty = true
+    }
+  }
+  const list = byId('messages')
+  const validContacts = (snapshot.contacts || []).filter(edge=>
+    typeof edge.id === 'string' && Number.isFinite(edge.at) && contactKinds.includes(edge.kind)
+    && cards.has(edge.from) && cards.has(edge.to) && edge.from !== edge.to)
+  contactHistory.clear()
+  for (const [ordinal,edge] of validContacts.entries()) {
+    contactHistory.set(edge.id,edge)
+    const window = canBroadcast(edge) ? broadcastWindow : callLength
+    if (!callQueue.has(edge.id) && Date.now()-edge.at < window) {
+      playContact(edge,ordinal,performance.now()-Math.max(0,Date.now()-edge.at))
+    }
+  }
+  const signature=JSON.stringify([snapshot.activity || [], validContacts.map(e=>e.id), validContacts.map(edge=>contactText(edge))])
+  if (list.dataset.signature !== signature) {
+    const items = [...(snapshot.activity || []), ...validContacts].sort((a,b)=>b.at-a.at).slice(0,6).map(entry=>{
+      const li=element('li')
+      const stamp=new Date(entry.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
+      if (contactHistory.has(entry.id)) {
+        const replay=element('button')
+        replay.type='button';replay.dataset.contact=entry.id
+        replay.textContent=stamp+' · '+contactText(entry)
+        replay.title='Повторить анимацию'
+        li.append(replay)
+      } else li.textContent=stamp+' '+entry.text
+      return li
+    })
+    list.replaceChildren(...items);list.dataset.signature=signature
+  }
+  byId('updates').hidden = !list.children.length
+}
+
+function contactLabel(edge) {
+  return contactLabels[edge.kind==='handoff'?edge.purpose:edge.kind] || contactLabels.work
+}
+
+function contactText(edge) {
+  return cards.get(edge.from)?.name.textContent+' → '+cards.get(edge.to)?.name.textContent+' · '+contactLabel(edge)
+}
+
+function activeContact(edge, recipients) {
+  const label=element('span')
+  label.append(cards.get(edge.from).name.textContent+' → ')
+  for (const [index,id] of recipients.entries()) {
+    const card=cards.get(id), name=element('span','contact-recipient')
+    name.textContent=card.name.textContent
+    name.style.color=card.color
+    if (index) label.append(', ')
+    label.append(name)
+  }
+  label.append(' · '+(recipients.length>1?'Обращение к команде':contactLabel(edge)))
+  return label
+}
+
+function playContact(edge, ordinal, start, replay=false) {
+  if (!callArt?.length) return
+  const first = Number.isInteger(edge.variant) ? edge.variant % callArt.length :
+    [...edge.id].reduce((value, char) => value + char.charCodeAt(0), ordinal) % callArt.length
+  const second=(first+1+(Number.isInteger(edge.variant)?0:ordinal%2))%callArt.length
+  callQueue.set(edge.id,{edge,start,first,second,replay})
+}
+
+byId('messages').addEventListener('click',event=>{
+  const id=event.target.closest('button[data-contact]')?.dataset.contact
+  const edge=contactHistory.get(id)
+  if(edge)playContact(edge,[...contactHistory.keys()].indexOf(id),performance.now(),true)
+})
+
+const svg = tag => document.createElementNS('http://www.w3.org/2000/svg',tag)
+
+function routePath(from,to,floor,lane) {
+  const rectA=from.canvas.getBoundingClientRect(), rectB=to.canvas.getBoundingClientRect()
+  const xA=rectA.left+rectA.width/2-floor.left+lane*5, yA=rectA.top+rectA.height*.14-floor.top
+  const xB=rectB.left+rectB.width/2-floor.left, yB=rectB.top+rectB.height*.14-floor.top
+  if(Math.abs(yA-yB)<8) {
+    const peak=Math.max(2,yA-Math.min(37,Math.abs(xB-xA)*.22)-Math.abs(lane)*3)
+    return 'M '+xA+' '+yA+' C '+xA+' '+peak+' '+xB+' '+peak+' '+xB+' '+yB
+  }
+  const inset=6+Math.abs(lane)*3
+  const side=xA+xB<floor.width ? inset : floor.width-inset
+  const turnA=Math.max(3,yA-13-lane*3), turnB=Math.max(3,yB-13-lane*3)
+  const corner=side<floor.width/2?side+14:side-14
+  const bendA=turnA+Math.sign(turnB-turnA)*13, bendB=turnB-Math.sign(turnB-turnA)*13
+  return 'M '+xA+' '+yA+' Q '+xA+' '+turnA+' '+(xA+Math.sign(side-xA)*13)+' '+turnA+
+    ' H '+corner+' Q '+side+' '+turnA+' '+side+' '+bendA+' V '+bendB+' Q '+side+' '+turnB+' '+corner+' '+turnB+
+    ' H '+(xB+Math.sign(side-xB)*13)+' Q '+xB+' '+turnB+' '+xB+' '+yB
+}
+
+function updateRoutes(now) {
+  if (!callArt || (!routeDirty && !callQueue.size && !routing.length)) return
+  const recent=[]
+  for (const [id,call] of callQueue) {
+    const ttl = !call.replay && canBroadcast(call.edge) ? broadcastWindow : callLength
+    if (now-call.start>=ttl) { callQueue.delete(id);continue }
+    if (cards.has(call.edge.from) && cards.has(call.edge.to)) recent.push(call)
+  }
+  const recentSenders = new Set(recent.filter(call=>!call.replay && canBroadcast(call.edge) && now-call.start<callLength).map(call=>call.edge.from))
+  const eligible = recent.filter(call=>now-call.start<callLength || recentSenders.has(call.edge.from))
+  const targets = new Map()
+  for (const {edge,replay} of eligible) {
+    if (replay || !canBroadcast(edge)) continue
+    if (!targets.has(edge.from)) targets.set(edge.from,new Set())
+    targets.get(edge.from).add(edge.to)
+  }
+  const broadcast = call => !call.replay && canBroadcast(call.edge) && targets.get(call.edge.from)?.size > 1
+  eligible.sort((a,b)=>Number(b.replay)-Number(a.replay)
+    || Number(broadcast(b))-Number(broadcast(a))
+    || Number(b.edge.kind==='handoff')-Number(a.edge.kind==='handoff') || b.start-a.start)
+  const incoming = new Set(), groups = new Map()
+  for (const call of eligible) {
+    const {from,to} = call.edge
+    if (incoming.has(from) || incoming.has(to) || groups.has(to)) continue
+    const group = groups.get(from)
+    if (group && (!broadcast(group[0]) || !broadcast(call))) continue
+    if (group) group.push(call)
+    else groups.set(from,[call])
+    incoming.add(to)
+  }
+  const signature=[...groups.values()].flat().map(call=>call.edge.id+'@'+call.start).join('|')
+  if(signature!==routeSignature || routeDirty) {
+    routeSignature=signature
+    routeDirty=false
+    for (const c of cards.values()) {
+      if(c.call)c.drawn=''
+      c.call=null
+      delete c.box.dataset.call
+      c.box.style.removeProperty('--call-color')
+    }
+    const floor=byId('floor').getBoundingClientRect()
+    const host=byId('routes')
+    const markers=byId('wire-markers')
+    host.replaceChildren()
+    markers.replaceChildren()
+    routing=[]
+    const labels=[]
+    for (const group of groups.values()) {
+      const speaker=group[0], from=cards.get(speaker.edge.from), listening=group.length>1
+      from.call={variant:speaker.first,start:speaker.start,reply:false}
+      from.box.dataset.call=speaker.edge.kind
+      if (labels.length) labels.push('  ·  ')
+      labels.push(activeContact(speaker.edge,group.map(call=>call.edge.to)))
+      for (const [index,{edge,second}] of group.entries()) {
+        const to=cards.get(edge.to), lane=index-(group.length-1)/2
+        const variant=listening?(speaker.first+index+1)%callArt.length:second
+        to.call={variant,start:speaker.start,reply:true,listening}
+        to.box.dataset.call=edge.kind
+        to.box.style.setProperty('--call-color',to.color)
+        const marker=arrowTip.cloneNode(true)
+        marker.id='wire-arrow-'+routing.length
+        marker.style.color=to.color
+        markers.append(marker)
+        const wire=svg('g'), path=svg('path'), dot=svg('circle')
+        wire.setAttribute('class',edge.kind)
+        wire.style.color=to.color
+        path.setAttribute('class','route')
+        path.setAttribute('d',routePath(from,to,floor,lane))
+        path.setAttribute('marker-end','url(#'+marker.id+')')
+        dot.setAttribute('r','3.6')
+        wire.append(path,dot);host.append(wire)
+        routing.push({path,dot,length:path.getTotalLength(),start:speaker.start,index})
+      }
+    }
+    byId('current-contact').replaceChildren(...labels)
+  }
+  for(const {path,dot,length,start,index} of routing) {
+    if(motionReduced.matches){dot.setAttribute('visibility','hidden');continue}
+    dot.removeAttribute('visibility')
+    const point=path.getPointAtLength(((now-start+index*175)%1450)/1450*length)
+    dot.setAttribute('cx',point.x);dot.setAttribute('cy',point.y)
+  }
+}
+
+function image(data) {
+  if (!data) return null
+  if (!images.has(data)) {
+    const img = new Image()
+    img.src='data:image/png;base64,'+data
+    images.set(data,img)
+  }
+  const img = images.get(data)
+  return img.complete && img.naturalWidth ? img : null
+}
+function frameAt(track, at) {
+  for (let i=track.beats.length-1;i>=0;i--) if (at>=track.beats[i][0]) return track.beats[i][1]
+  return 0
+}
+function spriteState(pose) {
+  if(pose==='idle')return 'done'
+  if(pose==='waiting')return 'work'
+  return pose
+}
+
+function drawCharacter(c, scene, cel, state, variant, frame, layer=null) {
+  const cache=state+':'+variant+':'+frame
+  if(c.drawn===cache)return
+  const back=image(scene.png)
+  const person=image(cel.png)
+  const patch=layer?image(layer.png):null
+  const hat=scene.accessory?image(scene.accessory.png):null
+  if(!back||!person||(layer&&!patch)||(scene.accessory&&!hat))return
+  const dressed=wardrobes.frame(person,c.id,patch,layer,{state:spriteState(state),variant,frame})
+  c.ctx.drawImage(back,0,0)
+  c.ctx.drawImage(dressed,0,0)
+  if(hat)c.ctx.drawImage(hat,cel.anchor.x-Math.round(scene.accessory.width/2),cel.anchor.y)
+  c.canvas.dataset.motion=state
+  c.canvas.dataset.variant=variant
+  c.canvas.dataset.frame=frame
+  c.drawn=cache
+}
+
+function draw(c, now) {
+  const {variant,offset}=c.motion
+  const age=Math.max(0,now-c.since)
+  const low=motionReduced.matches
+  const scene=art.scenery[c.id]
+  if(c.call) {
+    const {variant:callVariant,start,reply}=c.call
+    const elapsed=Math.max(0,now-start)
+    const turn=elapsed%3350-Number(reply)*1650
+    const track=callTracks[callVariant]
+    const blink=(elapsed+offset*2+Number(reply)*924)%2460
+    const listening=blink>2280&&blink<2405?4:(blink>1210&&blink<1550?3:0)
+    const frame=low?0:!c.call.listening&&turn>=0&&turn<track.duration?frameAt(track,turn):listening
+    const clip=callArt[callVariant], layer=frame?clip.patches[frame-1]:null
+    drawCharacter(c,scene,{png:clip.base,anchor:clip.anchor},'call',callVariant,frame,layer)
+    return
+  }
+  const waiting=c.pose==='waiting'
+  const clipVariant=waiting?0:variant
+  const clip=art.clips[spriteState(c.pose)][clipVariant]
+  let at=age-offset
+  if(c.pose==='idle') {
+    const stagger=offset*3
+    at=(age+stagger)%(clip.duration+2400+stagger)
+  } else if(c.pose==='work'||c.pose==='thinking') at=(age+offset)%clip.duration
+  const poster=c.pose==='blocked'?2:0
+  const hold=waiting||low||at>=clip.duration
+  const frame=hold?poster:frameAt(clip,at)
+  drawCharacter(c,scene,clip.frames[frame],c.pose,clipVariant,frame)
+}
+
+function drawLoop(now) {
+  updateRoutes(now)
+  for(const c of cards.values())draw(c,now)
+  animation = requestAnimationFrame(drawLoop)
+}
+let animation = requestAnimationFrame(drawLoop)
+
+function rpc(method,params) {
+  const id=++msgId
+  return new Promise((resolve,reject)=>{
+    const deadline=setTimeout(()=>{inflight.delete(id);reject(Error('MCP Apps timeout'))},4500)
+    inflight.set(id,{resolve,reject,deadline})
+    parent.postMessage({jsonrpc:'2.0',id,method,params},origin)
+  })
+}
+function notify(method,params={}) {
+  parent.postMessage({jsonrpc:'2.0',method,params},origin)
+}
+function receiveToolResult(result) {
+  const snapshot = result?.structuredContent || result?.result?.structuredContent || result
+  if (!pickedByUser && !selected && snapshot?.session) chooseSession(snapshot.session)
+  refresh(snapshot)
+}
+
+function receiveMessage(e) {
+  if(e.source!==parent||!e.data||e.data.jsonrpc!=='2.0')return
+  if(origin!=='*'&&e.origin!==origin)return
+  const {id,result,error,method,params}=e.data
+  const waiter=inflight.get(id)
+  if(waiter){
+    if(origin==='*'&&e.origin&&e.origin!=='null')origin=e.origin
+    inflight.delete(id);clearTimeout(waiter.deadline)
+    if(error)waiter.reject(Error(error.message))
+    else waiter.resolve(result)
+  }
+  if(method==='ui/notifications/tool-input' && !pickedByUser && !selected && params?.arguments?.session) {
+    chooseSession(params.arguments.session)
+  }
+  if(method==='ui/notifications/tool-result') receiveToolResult(params)
+}
+window.addEventListener('message',receiveMessage)
+
+function replaceVisual(html) {
+  const page = new DOMParser().parseFromString(html, 'text/html')
+  const main = page.querySelector('main')
+  const style = page.querySelector('style[data-mimi-panel]')
+  const source = page.querySelector('script[data-mimi-panel]')
+  const script = document.querySelector('script[data-mimi-panel]')
+  if (!main || !style || !source?.textContent || !script) throw Error('office visual')
+  const next = document.createElement('script')
+  next.setAttribute('data-mimi-panel','')
+  next.textContent = source.textContent
+
+  stopped = true
+  cancelAnimationFrame(animation)
+  clearInterval(pollTimer)
+  floorObserver.disconnect()
+  heightObserver?.disconnect()
+  window.removeEventListener('message',receiveMessage)
+  document.removeEventListener('visibilitychange',pull)
+  for (const waiter of inflight.values()) {
+    clearTimeout(waiter.deadline)
+    waiter.reject(Error('office visual updated'))
+  }
+  inflight.clear()
+
+  // Keep the existing host connection and the pinned chat across visual releases.
+  window.__mimiOfficePanel = { selected, pickedByUser, origin, msgId, transport }
+  document.querySelector('style[data-mimi-panel]').replaceWith(style)
+  document.querySelector('main').replaceWith(main)
+  script.replaceWith(next)
+}
+
+async function pull() {
+  if(stopped||!send||pending||document.hidden)return
+  const requested = generation
+  pending=true
+  try {
+    const snapshot=await send(selected)
+    if(stopped||requested!==generation)return
+    const version = snapshot?.uiVersion
+    if (version && version!==buildVersion && localPanel) {
+      location.reload()
+      return
+    }
+    refresh(snapshot)
+    if (version && version!==buildVersion && callApp && Date.now()>=retryVisualAt) {
+      retryVisualAt = Date.now()+15000
+      try {
+        const visual = (await callApp('office_visual',{}))?.structuredContent
+        if (!stopped && requested===generation && visual?.version===version && typeof visual.html==='string') replaceVisual(visual.html)
+      } catch {
+        // Keep showing live status and retry the visual on a later poll.
+      }
+    }
+  } catch {
+    if(!stopped&&requested===generation)text(byId('connection'),'Панель ждёт связи с Codex.')
+  } finally {
+    if(requested===generation)pending=false
+  }
+}
+select.addEventListener('change',()=>{
+  pickedByUser=true
+  chooseSession(select.value)
+})
+
+function demo() {
+  const start=Date.now()
+  const tracks=[
+    [3000,'Работа',{mimi:'thinking',momo:'work',mira:'work',nika:'work'}],
+    [6400,'Созвон',{mimi:'work',momo:'thinking',mira:'thinking',nika:'thinking'}, [
+      {from:'mimi',to:'momo',kind:'assign',variant:0},
+      {from:'mimi',to:'mira',kind:'assign',variant:1},
+      {from:'mimi',to:'nika',kind:'assign',variant:2},
+    ]],
+    [2600,'Блокер',{mimi:'work',momo:'blocked',mira:'work',nika:'work'}],
+    [5400,'Раздумья',{momo:'thinking',mira:'thinking',mei:'thinking'}],
+    [6400,'Передача на тесты',{momo:'waiting',mira:'work',nika:'work'},
+      {from:'momo',to:'mira',kind:'handoff',purpose:'test',variant:1}],
+    [2700,'Проверка',{momo:'thinking',mira:'work',mei:'thinking'}],
+    [6400,'Результат проверки',{momo:'thinking',mira:'waiting',mei:'work'},
+      {from:'mira',to:'mei',kind:'message',variant:2}],
+    [6400,'Антислоп-ревью',{mimi:'waiting',nemi:'work'},
+      {from:'mimi',to:'nemi',kind:'handoff',purpose:'review'}],
+    [3400,'Сдано',{mimi:'done',momo:'done',mira:'done',mei:'done',nemi:'done'}],
+  ]
+  const cycle=tracks.reduce((length,[duration])=>length+duration,0)
+  const prior=new Map()
+  send=async()=>{
+    const uiVersion = localPanel ? await fetch('/visual-version')
+      .then(response => response.ok ? response.text() : null).catch(() => null) : null
+    const now=Date.now(), cycleStart=now-(now-start)%cycle
+    let step=0, stepStart=cycleStart
+    const contacts=[]
+    for(const [duration,, ,edge] of tracks) {
+      if(edge && now>=stepStart) {
+        const links=Array.isArray(edge)?edge:[edge]
+        for(const [index,link] of links.entries()) contacts.push({...link,id:'demo-'+stepStart+'-'+index,at:stepStart})
+      }
+      if(now<stepStart+duration)break
+      stepStart+=duration;step++
+    }
+    const [,phase,active]=tracks[step]
+    const desks=staff.map(([role,name,title])=>{
+      const pose=active[role]||'idle', seen=prior.get(role)
+      const updated=seen?.pose===pose?seen.updated:now
+      prior.set(role,{pose,updated})
+      return {key:role,role,name,title,pose,updated}
+    })
+    const review = phase==='Сдано' ? 'passed' : phase==='Антислоп-ревью' ? 'in_review' : 'required'
+    return {demo:true,session:null,desks,contacts,phase,review,done:review==='passed'?3:step>=5?2:0,total:3,uiVersion}
+  }
+}
+
+async function start() {
+  if(location.protocol==='file:'||new URLSearchParams(location.search).has('demo'))demo()
+  else if(parent===window) {
+    send=async session=>{
+      const response=await fetch('/snapshot'+(session?'?session='+encodeURIComponent(session):''))
+      if(!response.ok)throw Error('snapshot')
+      return response.json()
+    }
+  } else {
+    if (!transport) {
+      try {
+        await rpc('ui/initialize',{appInfo:{name:'mimi-office',version:buildVersion},appCapabilities:{},protocolVersion:'2026-01-26'})
+        transport = 'mcp'
+        notify('ui/notifications/initialized')
+      } catch {
+        if (typeof window.openai?.callTool === 'function') transport = 'openai'
+      }
+    }
+    if (transport==='mcp') {
+      callApp = (name,args) => rpc('tools/call',{name,arguments:args})
+      let lastHeight=0
+      heightObserver = new ResizeObserver(()=>{
+        const height=document.documentElement.scrollHeight
+        if(height!==lastHeight){lastHeight=height;notify('ui/notifications/size-changed',{height})}
+      })
+      heightObserver.observe(document.body)
+    } else if (transport==='openai') {
+      const host = window.openai
+      callApp = (name,args) => host.callTool(name,args)
+      if (!resumed) {
+        if (host.toolInput?.session && !selected) chooseSession(host.toolInput.session)
+        if (host.toolOutput) receiveToolResult(host.toolOutput)
+      }
+    } else {
+      text(byId('connection'),'Этот клиент пока не подключил панель MCP Apps.')
+      return
+    }
+    send=async session=>(await callApp('office_snapshot',session?{session}:{})).structuredContent
+  }
+  document.addEventListener('visibilitychange',pull)
+  void pull()
+  pollTimer = setInterval(pull,location.protocol==='file:'?400:1100)
+}
+void start()
+})()
+</script>
+</body>
+</html>

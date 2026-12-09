@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "mimi_office": {
+      "command": "node",
+      "args": [
+        "./server/mcp.mjs"
+      ],
+      "env_vars": [
+        "CODEX_HOME",
+        "MIMI_OFFICE_STATE",
+        "XDG_STATE_HOME"
+      ],
+      "cwd": "."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "mimi-local",
+  "interface": { "displayName": "Плагины Мими" },
+  "plugins": [
+    {
+      "name": "mimi-office",
+      "source": { "source": "local", "path": "./mimi-office" },
+      "policy": { "installation": "AVAILABLE" }
+    }
+  ]
+}
