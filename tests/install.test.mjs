@@ -9,7 +9,7 @@ import { bundledPanel } from '../mimi-office/server/visuals.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
-test('installs reasoning by tier and upgrades factory profiles while preserving custom profiles', () => {
+test('installs models and reasoning by role while preserving customized profiles', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'mimi-install-'))
   const codexHome = join(scratch, 'codex-home')
   const agents = join(codexHome, 'agents')
@@ -22,6 +22,7 @@ test('installs reasoning by tier and upgrades factory profiles while preserving 
   const customReviewer = 'name = "office-mei"\ndescription = "Моё ревью"\ndeveloper_instructions = "Личные правила"\n'
   writeFileSync(join(agents, 'office-momo.toml'), originalDeveloper)
   writeFileSync(join(agents, 'office-mei.toml'), customReviewer)
+  writeFileSync(leaderProfile, 'model_reasoning_effort = "xhigh"\n')
   function install() {
     const result = spawnSync(process.execPath, ['install.mjs'], {
       cwd: root, encoding: 'utf8',
@@ -45,18 +46,25 @@ test('installs reasoning by tier and upgrades factory profiles while preserving 
     assert.match(tester, /Проверка задачи в офисе Мими/)
     assert.match(developer, /include_instructions = false/)
     assert.equal(readFileSync(join(agents, 'office-mei.toml'), 'utf8'), customReviewer)
-    for (const [effort, members] of [
-      ['xhigh', ['nika', 'mira', 'nemi']],
-      ['high', ['mina', 'momo', 'mia']],
-      ['medium', ['mika', 'nana', 'misa', 'mila', 'nomi']],
+    for (const [model, effort, members] of [
+      ['gpt-6.2-sol', 'xhigh', ['mia']],
+      ['gpt-6.2-sol', 'high', ['mira', 'nemi', 'nika', 'mina', 'nana', 'misa']],
+      ['gpt-6.2-sol', 'medium', ['momo']],
+      ['gpt-6.1-terra', 'medium', ['mila']],
+      ['gpt-6-luna', 'medium', ['mika']],
+      ['gpt-6-luna', 'low', ['nomi']],
     ]) {
       for (const member of members) {
         const installed = readFileSync(join(agents, 'office-' + member + '.toml'), 'utf8')
+        assert.ok(installed.split('\n').includes('model = "' + model + '"'), member)
         assert.match(installed, new RegExp('^model_reasoning_effort = "' + effort + '"$', 'm'), member)
       }
     }
-    assert.equal(readFileSync(leaderProfile, 'utf8'), 'model_reasoning_effort = "xhigh"\n')
-    writeFileSync(join(agents, 'office-mira.toml'), tester.replace(/^model_reasoning_effort = "xhigh"\n/m, ''))
+    assert.match(readFileSync(join(agents, 'office-mia.toml'), 'utf8'), /imagegen/)
+    assert.equal(readFileSync(leaderProfile, 'utf8'), 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "xhigh"\n')
+    const previousTester = 'model_reasoning_effort = "xhigh"\n' +
+      tester.replace(/^(?:model|model_reasoning_effort) = .*\n/gm, '')
+    writeFileSync(join(agents, 'office-mira.toml'), previousTester)
     writeFileSync(leaderProfile, 'model_reasoning_effort = "high"\n')
     install()
     assert.equal(readFileSync(join(agents, 'office-momo.toml'), 'utf8'), developer)
