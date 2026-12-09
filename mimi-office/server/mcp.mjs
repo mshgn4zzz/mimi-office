@@ -8,6 +8,7 @@ import { prepareWorkspace } from './workspace.mjs'
 const uri = 'ui://mimi-office/panel-live-v1.html'
 const legacyUri = /^ui:\/\/mimi-office\/panel-v[1-7]\.html$/
 const uiType = 'text/html;profile=mcp-app'
+const defaultPreviewPort = 42587
 const serverInfo = { name: 'mimi-office', version: bundledVersion }
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 const source = { type: 'string', description: 'Точный ID чата Codex. Для текущего чата возьми CODEX_THREAD_ID.' }
@@ -15,12 +16,12 @@ const readSchema = { type: 'object', additionalProperties: false, properties: { 
 const tools = [
   { name: 'open_office', title: 'Открыть офис Мими', description: 'Показывает панель выбранного чата. Передай текущий CODEX_THREAD_ID для закрепления.',
     inputSchema: readSchema, annotations: readOnly, _meta: { ui: { resourceUri: uri }, 'openai/outputTemplate': uri } },
-  { name: 'office_snapshot', title: 'Статусы офиса Мими', description: 'Читает статусы переданного чата. Без ID возвращает список чатов для выбора.',
+  { name: 'office_snapshot', title: 'Статусы офиса Мими', description: 'Читает статусы и адрес панели переданного чата. Без ID возвращает список чатов для выбора.',
     inputSchema: readSchema, annotations: readOnly, _meta: { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true } },
   { name: 'office_visual', title: 'Визуал офиса Мими', description: 'Получает установленную версию панели для её обновления.',
     inputSchema: { type: 'object', additionalProperties: false }, annotations: readOnly,
     _meta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true } },
-  { name: 'office_workspace', title: 'Подготовить рабочую папку чата', description: 'Подбирает читаемое имя папки в AIWORK при первом запуске и возвращает пути к документам. Повторный запуск сохраняет папку и правки.',
+  { name: 'office_workspace', title: 'Подготовить рабочую папку чата', description: 'Возвращает пути к документам и адрес панели текущего чата. При первом запуске создаёт именованную папку в AIWORK, при повторном сохраняет правки.',
     annotations: { ...readOnly, readOnlyHint: false },
     inputSchema: { ...readSchema, required: ['session'], properties: { ...readSchema.properties,
       title: { type: 'string', maxLength: 160, description: 'Короткое человеческое название задачи при первом запуске.' },
@@ -49,6 +50,13 @@ function snapshotForPanel(session) {
   return { ...officeSnapshot(session), uiVersion: currentPanel().version }
 }
 
+function browserUrl(session) {
+  const port = previewPort(process.env.MIMI_OFFICE_PREVIEW_PORT ?? defaultPreviewPort) || defaultPreviewPort
+  const url = new URL('http://127.0.0.1:' + port + '/')
+  if (session) url.searchParams.set('session', session)
+  return url.href
+}
+
 function format(snapshot) {
   const desks = snapshot.desks.filter(desk => desk.agentId)
   const summary = !snapshot.session ? 'Выбери чат для офиса.' :
@@ -59,12 +67,16 @@ function format(snapshot) {
 
 function callTool(name, args) {
   try {
-    if (name === 'open_office' || name === 'office_snapshot') return format(snapshotForPanel(args.session))
+    if (name === 'open_office' || name === 'office_snapshot') {
+      const snapshot = snapshotForPanel(args.session)
+      return format({ ...snapshot, browserUrl: browserUrl(snapshot.session) })
+    }
     if (name === 'office_visual') return { structuredContent: currentPanel(), content: [] }
     if (name === 'office_workspace') {
       const workspace = prepareWorkspace(args.session, args.title)
-      const text = [workspace.directory, workspace.instructions, workspace.specification, workspace.plan, workspace.progress].join('\n')
-      return { structuredContent: workspace, content: [{ type: 'text', text }] }
+      const url = browserUrl(workspace.session)
+      const text = [workspace.directory, workspace.instructions, workspace.specification, workspace.plan, workspace.progress, url].join('\n')
+      return { structuredContent: { ...workspace, browserUrl: url }, content: [{ type: 'text', text }] }
     }
     if (name === 'office_update') return format(updateOffice(args))
     throw new Error('Неизвестный инструмент.')
@@ -149,7 +161,7 @@ async function useExistingPreview(error, port) {
 }
 
 function preview() {
-  const port = previewPort(process.env.MIMI_OFFICE_PREVIEW_PORT ?? 42587)
+  const port = previewPort(process.env.MIMI_OFFICE_PREVIEW_PORT ?? defaultPreviewPort)
   const aliasPort = process.env.MIMI_OFFICE_PREVIEW_ALIAS_PORT
   const legacy = aliasPort === undefined ? null : previewPort(aliasPort)
   if (port && port === legacy) throw new Error('Порт прежней панели совпадает с текущим.')

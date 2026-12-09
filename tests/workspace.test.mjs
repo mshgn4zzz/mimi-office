@@ -15,13 +15,17 @@ test('prepares separate workspaces, backfills missing workflow files and keeps e
     const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }
     const result = spawnSync(process.execPath, [server], {
       input: JSON.stringify(request) + '\n', encoding: 'utf8',
-      env: { ...process.env, CODEX_HOME: join(scratch, 'codex'), MIMI_OFFICE_STATE: join(scratch, 'state'), MIMI_OFFICE_WORKSPACE: workspace },
+      env: { ...process.env, CODEX_HOME: join(scratch, 'codex'), MIMI_OFFICE_STATE: join(scratch, 'state'),
+        MIMI_OFFICE_WORKSPACE: workspace, MIMI_OFFICE_PREVIEW_PORT: '42587' },
     })
     assert.equal(result.status, 0, result.stderr)
     return JSON.parse(result.stdout).result
   }
   try {
-    assert.equal(call('open_office', { session: 'chat-one' }).isError, undefined)
+    const opened = call('open_office', { session: 'chat-one' })
+    assert.equal(opened.isError, undefined)
+    assert.equal(opened.structuredContent.browserUrl, 'http://127.0.0.1:42587/?session=chat-one')
+    assert.equal(call('office_snapshot', { session: 'chat-one' }).structuredContent.browserUrl, opened.structuredContent.browserUrl)
     assert.ok(!existsSync(workspace))
     const existing = join(workspace, 'previous-chat')
     const previousSpec = join(existing, 'SPEC.md')
@@ -43,7 +47,9 @@ test('prepares separate workspaces, backfills missing workflow files and keeps e
     const plan = join(directory, 'PLAN.md')
     const progress = join(directory, 'PROGRESS.md')
     const instructions = join(directory, 'AGENTS.md')
-    assert.deepEqual(first.structuredContent, { session: 'chat-one', directory, specification, plan, progress, instructions })
+    assert.deepEqual(first.structuredContent, { session: 'chat-one', directory, specification, plan, progress, instructions,
+      browserUrl: opened.structuredContent.browserUrl })
+    assert.match(first.content[0].text, /http:\/\/127\.0\.0\.1:42587\/\?session=chat-one/)
     assert.deepEqual(readdirSync(directory).filter(name => !name.startsWith('.')).sort(), ['AGENTS.md', 'PLAN.md', 'PROGRESS.md', 'SPEC.md'])
     assert.match(readFileSync(specification, 'utf8'), /Критерии приёмки/)
     assert.match(readFileSync(plan, 'utf8'), /Навыки и правила/)
@@ -59,6 +65,7 @@ test('prepares separate workspaces, backfills missing workflow files and keeps e
     assert.equal(readFileSync(instructions, 'utf8'), 'Локальные правила\n')
     const second = call('office_workspace', { session: 'chat-two', title: 'Бюро находок' }).structuredContent
     assert.equal(second.directory, join(workspace, 'Бюро находок (2)'))
+    assert.equal(second.browserUrl, 'http://127.0.0.1:42587/?session=chat-two')
     assert.equal(second.specification, join(second.directory, 'SPEC.md'))
     assert.equal(second.progress, join(second.directory, 'PROGRESS.md'))
     assert.match(readFileSync(second.specification, 'utf8'), /Критерии приёмки/)
